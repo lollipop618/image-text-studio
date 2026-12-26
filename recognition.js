@@ -57,7 +57,7 @@
       const items = [];
       for (const block of data.blocks || []) for (const para of block.paragraphs || [])
         for (const line of para.lines || []) {
-          const text = (line.text || "").trim(), b = line.bbox;
+          const text = (line.text || "").trim().replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,"$1"), b = line.bbox;
           if (!text || !b || line.confidence < 20) continue;
           const x = clamp(b.x0/factor,0,source.width-1), y = clamp(b.y0/factor,0,source.height-1);
           const right = clamp(b.x1/factor,x,source.width), bottom = clamp(b.y1/factor,y,source.height);
