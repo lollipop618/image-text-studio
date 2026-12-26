@@ -12,6 +12,7 @@
     <div class="brand"><div class="logo" aria-hidden="true">字</div><div><strong>字改工作台</strong><small>IMAGE TEXT STUDIO</small></div></div>
     <div class="top-actions">
       <button id="openBtn" class="button"><span aria-hidden="true">↥</span> 打开图片</button>
+      <button id="scanBtn" class="button">识别文字</button>
       <button id="exportBtn" class="button primary"><span aria-hidden="true">↓</span> 导出图片</button>
       <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
     </div>
@@ -21,6 +22,7 @@
       <div class="section-label">工具</div>
       <div class="tool-list" role="toolbar" aria-label="编辑工具">
         <button class="tool active" data-tool="select" title="选择与移动 (V)"><span class="tool-icon">↖</span><span>选择</span><kbd>V</kbd></button>
+        <button class="tool" data-tool="replace" title="点击原图文字修改 (R)"><span class="tool-icon">✎</span><span>改字</span><kbd>R</kbd></button>
         <button class="tool" data-tool="erase" title="框选并修复底图 (E)"><span class="tool-icon">▧</span><span>去字</span><kbd>E</kbd></button>
         <button class="tool" data-tool="text" title="添加文字 (T)"><span class="tool-icon serif">T</span><span>文字</span><kbd>T</kbd></button>
         <button class="tool" data-tool="pick" title="吸取颜色 (I)"><span class="tool-icon">◩</span><span>取色</span><kbd>I</kbd></button>
@@ -75,6 +77,11 @@
         <p class="muted">点击画布上的颜色，将其应用到选中的文字。没有选中文字时会作为下一次添加文字的颜色。</p>
         <div class="color-field"><span id="pickedSwatch" class="swatch"></span><span id="pickedHex">#233244</span></div>
       </section>
+      <section id="replacePanel" hidden>
+        <div class="panel-title"><span class="title-icon">✎</span><h2>直接改字</h2></div>
+        <p class="muted">识别完成后，点击蓝色文字框即可修改。也可以拖动框选未识别的文字区域。</p>
+        <button id="rescanBtn" class="button full">重新识别</button>
+      </section>
       <div class="layers">
         <div class="layers-heading"><strong>图层</strong><span id="layerCount"></span></div>
         <div id="layerList"></div>
@@ -89,7 +96,23 @@
       <div class="dialog-actions"><button type="button" id="cancelExport" class="button">取消</button><button class="button primary" type="submit">下载</button></div>
     </form>
   </dialog>
+  <dialog id="replaceDialog">
+    <form id="replaceForm">
+      <h2>修改图片文字</h2>
+      <label>原文字<input id="originalText" autocomplete="off"></label>
+      <label>新文字<textarea id="replacementText" rows="2"></textarea></label>
+      <label>匹配字体<select id="matchFont"></select></label>
+      <label class="font-upload">加载本地字体<input id="fontFile" type="file" accept=".ttf,.otf,.woff,.woff2"></label>
+      <div class="field-row">
+        <label>字号 · px<input id="matchSize" type="number" min="4" max="1000" required></label>
+        <label>颜色<input id="matchColor" type="color"></label>
+      </div>
+      <p id="matchNote" class="muted">字体为近似匹配，可手动调整。</p>
+      <div class="dialog-actions"><button type="button" id="cancelReplace" class="button">取消</button><button class="button primary" type="submit">应用修改</button></div>
+    </form>
+  </dialog>
   <div id="toast" role="status" class="toast" hidden></div>
   <script src="app.js"></script>
+  <script src="recognition.js"></script>
 </body>
 </html>

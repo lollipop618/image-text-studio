@@ -14,6 +14,7 @@
   let layers = [], selected = null, tool = "select", scale = 1, fit = true;
   let name = "示例海报", nextId = 1, color = "#233244", dirty = false;
   let undo = [], redo = [], gesture = null, editStarted = false, toastTimer;
+  let regions = [], revision = 0;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const current = () => layers.find(l => l.id === selected);
   function notify(message) {
@@ -29,14 +30,15 @@
   function bounds(l) {
     ctx.save(); ctx.font = font(l);
     const lines = l.text.split("\n");
-    const width = Math.max(12, ...lines.map(s => ctx.measureText(s || " ").width));
+    const width = Math.max(12, ...lines.map(s => ctx.measureText(s || " ").width)) * (l.scaleX || 1);
     ctx.restore();
     return {x: l.x, y: l.y, w: width, h: Math.max(1, lines.length) * l.size * 1.2};
   }
   function drawLayer(target, l) {
     target.save(); target.font = font(l); target.fillStyle = l.color;
     target.globalAlpha = l.opacity / 100; target.textBaseline = "top";
-    l.text.split("\n").forEach((s, i) => target.fillText(s, l.x, l.y + i * l.size * 1.2));
+    target.translate(l.x,l.y); target.scale(l.scaleX || 1,1);
+    l.text.split("\n").forEach((s, i) => target.fillText(s, 0, i * l.size * 1.2));
     target.restore();
   }
   function render() {
@@ -51,6 +53,11 @@
   function drawGuide() {
     guide.clearRect(0, 0, overlay.width, overlay.height);
     const l = current(), line = 1.5 / scale;
+    if (tool === "replace") {
+      guide.save(); guide.strokeStyle = "#257bff"; guide.fillStyle = "#247bff16"; guide.lineWidth = line;
+      regions.forEach(r => { guide.fillRect(r.x,r.y,r.w,r.h); guide.strokeRect(r.x,r.y,r.w,r.h); });
+      guide.restore();
+    }
     if (l && (tool === "select" || tool === "text")) {
       const b = bounds(l), p = 4 / scale;
       guide.save(); guide.strokeStyle = "#257bff"; guide.lineWidth = line;
@@ -62,7 +69,7 @@
         guide.fillRect(x-r,y-r,2*r,2*r); guide.strokeRect(x-r,y-r,2*r,2*r);
       }); guide.restore();
     }
-    if (gesture && gesture.kind === "erase") {
+    if (gesture && (gesture.kind === "erase" || gesture.kind === "replaceRegion")) {
       const r = rect(gesture.start, gesture.end);
       guide.save(); guide.fillStyle = "#247bff30"; guide.strokeStyle = "#257bff";
       guide.lineWidth = line; guide.setLineDash([5/scale,3/scale]);
@@ -75,12 +82,14 @@
     return {base: copy, layers: layers.map(l => ({...l})), selected, dirty};
   }
   function remember(s) {
+    revision++; regions = [];
     undo.push(s); redo = [];
     const limit = Math.max(2, Math.min(25, Math.floor(24000000 / (base.width * base.height))));
     while (undo.length > limit) undo.shift();
     dirty = true;
   }
   function restore(s) {
+    revision++; regions = [];
     baseCtx.clearRect(0, 0, base.width, base.height); baseCtx.drawImage(s.base, 0, 0);
     layers = s.layers.map(l => ({...l})); selected = s.selected; dirty = s.dirty;
     editStarted = false; sync(); render();
@@ -105,6 +114,7 @@
   function sync() {
     const l = current(), textTool = tool === "select" || tool === "text";
     $("textPanel").hidden = !textTool; $("erasePanel").hidden = tool !== "erase"; $("pickPanel").hidden = tool !== "pick";
+    $("replacePanel").hidden = tool !== "replace";
     $("emptyText").hidden = !!l; $("textControls").hidden = !l;
     if (l) {
       $("textValue").value = l.text; $("fontFamily").value = l.family;
@@ -118,7 +128,7 @@
       b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
     });
     overlay.style.cursor = tool === "select" ? "default" : tool === "text" ? "text" : "crosshair";
-    $("status").textContent = ({select:"选择文字后可拖动位置", erase:"拖动框选原文字，松开后修复", text:"点击画布添加文字", pick:"点击画布吸取颜色"})[tool];
+    $("status").textContent = ({select:"选择文字后可拖动位置", replace:"点击识别框修改，或拖动框选文字", erase:"拖动框选原文字，松开后修复", text:"点击画布添加文字", pick:"点击画布吸取颜色"})[tool];
     $("layerList").replaceChildren();
     [...layers].reverse().forEach(item => {
       const b = document.createElement("button"); b.className = "layer-item" + (item.id === selected ? " selected" : "");
@@ -132,7 +142,10 @@
     bg.append(icon, document.createTextNode("底图")); $("layerList").append(bg);
     $("layerCount").textContent = layers.length + 1;
   }
-  function chooseTool(t) { tool = t; editStarted = false; sync(); render(); }
+  function chooseTool(t) {
+    tool = t; editStarted = false; sync(); render();
+    if (t === "replace" && !regions.length && window.recognition) window.recognition.scan();
+  }
   function point(e) {
     const r = overlay.getBoundingClientRect();
     return {x: clamp((e.clientX-r.left)*overlay.width/r.width, 0, overlay.width),
@@ -172,6 +185,15 @@
   overlay.addEventListener("pointerdown", e => {
     if (e.button !== 0 || gesture) return;
     const p = point(e); editStarted = false;
+    if (tool === "replace") {
+      const l = hit(p);
+      if (l) { selected = l.id; chooseTool("select"); $("textValue").focus(); return; }
+      const r = regions.filter(b => p.x >= b.x && p.x <= b.x+b.w && p.y >= b.y && p.y <= b.y+b.h)
+        .sort((a,b) => a.w*a.h-b.w*b.h)[0];
+      if (r) { window.recognition.open(r); return; }
+      gesture = {kind:"replaceRegion",start:p,end:p,pointer:e.pointerId};
+      overlay.setPointerCapture(e.pointerId); return;
+    }
     if (tool === "text") { addText(p); return; }
     if (tool === "pick") { sampleColor(p); return; }
     if (tool === "erase") {
@@ -192,7 +214,7 @@
   overlay.addEventListener("pointermove", e => {
     if (!gesture || gesture.pointer !== e.pointerId) return;
     const p = point(e);
-    if (gesture.kind === "erase") { gesture.end = p; drawGuide(); return; }
+    if (gesture.kind === "erase" || gesture.kind === "replaceRegion") { gesture.end = p; drawGuide(); return; }
     const l = current(); if (!l) return;
     const dx = p.x-gesture.start.x, dy = p.y-gesture.start.y;
     if (!gesture.moved && Math.hypot(dx,dy)*scale < 3) return;
@@ -213,6 +235,10 @@
   function finishPointer(e, cancel) {
     if (!gesture || gesture.pointer !== e.pointerId) return;
     const g = gesture; gesture = null;
+    if (!cancel && g.kind === "replaceRegion") {
+      const r = rect(g.start,point(e));
+      if (r.w >= 5 && r.h >= 5) window.recognition.open({...r,text:""});
+    }
     if (!cancel && g.kind === "erase") {
       const r = rect(g.start, point(e));
       if (eraseRegion(r)) { render(); notify("底图修复完成，可添加新文字"); }
@@ -315,7 +341,7 @@
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redoAction(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const t = {v:"select",e:"erase",t:"text",i:"pick"}[e.key.toLowerCase()];
+    const t = {v:"select",r:"replace",e:"erase",t:"text",i:"pick"}[e.key.toLowerCase()];
     if (t) { e.preventDefault(); chooseTool(t); }
     if (e.key === "Escape") { selected = null; chooseTool("select"); }
     if ((e.key === "Delete" || e.key === "Backspace") && current()) { e.preventDefault(); $("deleteBtn").click(); }
@@ -330,6 +356,7 @@
       const ratio = Math.min(1,4096/Math.max(img.width,img.height));
       const w = Math.max(1,Math.round(img.width*ratio)), h = Math.max(1,Math.round(img.height*ratio));
       setDimensions(w,h); baseCtx.drawImage(img,0,0,w,h);
+      revision++; regions = [];
       layers = []; selected = null; undo = []; redo = []; dirty = false; gesture = null; editStarted = false;
       name = file.name.replace(/\.[^.]+$/,"") || "图片"; $("docName").textContent = name;
       tool = "select"; fit = true; sync(); render(); resizeView();
@@ -419,6 +446,31 @@
     $("pickedSwatch").style.background = color; $("pickedHex").textContent = color.toUpperCase();
     sync(); render(); resizeView();
   }
+  window.editorBridge = {
+    get revision() { return revision; },
+    get canvas() { return art; },
+    fonts,
+    registerFont(id, css, label) {
+      fonts[id] = css;
+      for (const select of [$("fontFamily")]) {
+        if (![...select.options].some(o => o.value === id)) select.add(new Option(label,id));
+      }
+    },
+    showRegions(items, expectedRevision) {
+      if (revision !== expectedRevision) return false;
+      regions = items; render(); return true;
+    },
+    activate() { tool = "replace"; editStarted = false; sync(); render(); },
+    notify,
+    apply(r, layer) {
+      const previous = regions.slice(), pad = 2;
+      $("eraseMode").value = "smooth";
+      if (!eraseRegion({x:r.x-pad,y:r.y-pad,w:r.w+2*pad,h:r.h+2*pad})) return false;
+      layers.push({...layer,id:nextId++}); selected = layers[layers.length-1].id;
+      regions = previous.filter(b => b !== r && (b.x+b.w < r.x || b.x > r.x+r.w || b.y+b.h < r.y || b.y > r.y+r.h));
+      tool = "select"; sync(); render(); return true;
+    }
+  };
   makeSample();
   new ResizeObserver(resizeView).observe(stage);
 })();
